@@ -3,9 +3,23 @@ import Foundation
 @objc public class RollbarTestHelper: NSObject {
     
     private static let rollbarUnitTestEnvironment = "Rollbar-Apple-UnitTests";
-    private static let rollbarUnitTestPayloadsAccessToken = "09da180aba21479e9ed3d91e0b8d58d6";
-    private static let rollbarUnitTestDeploysWriteAccessToken = "a63c9c2f61be4746a888e9cad19a7a9f";
-    private static let rollbarUnitTestDeploysReadAccessToken = "3520e804c6234873bad3c6b4a8de7476";
+
+    // CI sets these from the repository's Actions secrets (as TEST_RUNNER_*
+    // for xcodebuild). Without them the tests get a well-formed dummy token:
+    // tests that don't reach the API still pass, and the ones that do get 403.
+    private static let dummyAccessToken = String(repeating: "0", count: 32);
+
+    private static func accessToken(fromEnvironment name: String) -> String {
+        let value = ProcessInfo.processInfo.environment[name] ?? "";
+        return value.isEmpty ? dummyAccessToken : value;
+    }
+
+    private static let rollbarUnitTestPayloadsAccessToken =
+        accessToken(fromEnvironment: "ROLLBAR_ACCESS_TOKEN");
+    private static let rollbarUnitTestDeploysWriteAccessToken =
+        accessToken(fromEnvironment: "ROLLBAR_DEPLOYS_WRITE_ACCESS_TOKEN");
+    private static let rollbarUnitTestDeploysReadAccessToken =
+        accessToken(fromEnvironment: "ROLLBAR_DEPLOYS_READ_ACCESS_TOKEN");
 
     
     @objc public static func getRollbarEnvironment() -> String {

@@ -265,6 +265,14 @@ jobs:
       # Selects this job's Xcode for xcodebuild, swift and xcrun, without
       # xcode-select (which needs sudo and changes the whole machine).
       DEVELOPER_DIR: ${{ matrix.app }}/Contents/Developer
+      # Test tokens for the macOS tests (RollbarTestHelper, PLA-2832).
+      ROLLBAR_ACCESS_TOKEN: ${{ secrets.ROLLBAR_ACCESS_TOKEN }}
+      ROLLBAR_DEPLOYS_WRITE_ACCESS_TOKEN: ${{ secrets.ROLLBAR_DEPLOYS_WRITE_ACCESS_TOKEN }}
+      ROLLBAR_DEPLOYS_READ_ACCESS_TOKEN: ${{ secrets.ROLLBAR_DEPLOYS_READ_ACCESS_TOKEN }}
+      # xcodebuild passes TEST_RUNNER_<NAME> to the test process as <NAME>.
+      TEST_RUNNER_ROLLBAR_ACCESS_TOKEN: ${{ secrets.ROLLBAR_ACCESS_TOKEN }}
+      TEST_RUNNER_ROLLBAR_DEPLOYS_WRITE_ACCESS_TOKEN: ${{ secrets.ROLLBAR_DEPLOYS_WRITE_ACCESS_TOKEN }}
+      TEST_RUNNER_ROLLBAR_DEPLOYS_READ_ACCESS_TOKEN: ${{ secrets.ROLLBAR_DEPLOYS_READ_ACCESS_TOKEN }}
     # Every step after checkout runs even when an earlier one failed, so one
     # broken platform doesn't hide the state of the others.
     steps:

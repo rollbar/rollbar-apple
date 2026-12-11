@@ -130,7 +130,7 @@
 
     RollbarMutableConfig *config = [[Rollbar configuration] mutableCopy];
     
-    config.destination.accessToken = @"09da180aba21479e9ed3d91e0b8d58d6";
+    config.destination.accessToken = [RollbarTestHelper getRollbarPayloadsAccessToken];
     config.destination.environment = [RollbarTestHelper getRollbarEnvironment];
     config.developerOptions.transmit = YES;
 
