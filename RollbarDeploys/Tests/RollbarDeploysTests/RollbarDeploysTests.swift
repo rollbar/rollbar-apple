@@ -4,6 +4,15 @@ import UnitTesting
 @testable import RollbarDeploys
 
 final class RollbarDeploysTests: XCTestCase {
+
+    // These tests run against RollbarMockAPI (installed by RollbarTestHelper),
+    // not the live API: they check the requests the manager sends and how it
+    // reads the documented responses.
+    override func setUp() {
+        super.setUp()
+        RollbarMockAPI.install()
+        RollbarMockAPI.clearRequests()
+    }
     
     func testDeploymentDto() {
         
@@ -67,6 +76,19 @@ final class RollbarDeploysTests: XCTestCase {
         
         deploysManager.register(deployment!);
 
+        XCTAssertEqual(RollbarMockAPI.requests.count, 1)
+        let request = RollbarMockAPI.requests[0]
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/api/1/deploy")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Rollbar-Access-Token"),
+                       RollbarTestHelper.getRollbarDeploysWriteAccessToken())
+        let body = try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+        XCTAssertEqual(body?["environment"] as? String, environment)
+        XCTAssertEqual(body?["revision"] as? String, revision)
+        XCTAssertEqual(body?["comment"] as? String, comment)
+
+        XCTAssertEqual(observer.registrationResult?.outcome, .success)
+        XCTAssertEqual(observer.registrationResult?.deploymentId, "\(RollbarMockAPI.registeredDeployId)")
     }
 
     func testGetDeploymentDetailsById() {
@@ -84,6 +106,17 @@ final class RollbarDeploysTests: XCTestCase {
         );
 
         deploysManager.getDeploymentWithDeployId(testDeploymentId);
+
+        XCTAssertEqual(RollbarMockAPI.requests.count, 1)
+        let request = RollbarMockAPI.requests[0]
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.url?.path, "/api/1/deploy/\(testDeploymentId)")
+        XCTAssertTrue(request.url?.query?.contains(
+            "access_token=\(RollbarTestHelper.getRollbarDeploysReadAccessToken())") ?? false)
+
+        XCTAssertEqual(observer.detailsResult?.outcome, .success)
+        XCTAssertEqual(observer.detailsResult?.deployment?.deployId, testDeploymentId)
+        XCTAssertEqual(observer.detailsResult?.deployment?.revision, "a_revision")
     }
 
     func testGetDeploymentsPage() {
@@ -98,7 +131,19 @@ final class RollbarDeploysTests: XCTestCase {
             deploymentDetailsPageObserver:observer
         );
 
-        deploysManager.getDeploymentsPageNumber(1);
+        deploysManager.getDeploymentsPageNumber(2);
+
+        XCTAssertEqual(RollbarMockAPI.requests.count, 1)
+        let request = RollbarMockAPI.requests[0]
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.url?.path, "/api/1/deploys")
+        XCTAssertTrue(request.url?.query?.contains("page=2") ?? false)
+        XCTAssertTrue(request.url?.query?.contains(
+            "access_token=\(RollbarTestHelper.getRollbarDeploysReadAccessToken())") ?? false)
+
+        XCTAssertEqual(observer.pageResult?.outcome, .success)
+        XCTAssertEqual(observer.pageResult?.pageNumber, 2)
+        XCTAssertEqual(observer.pageResult?.deployments?.count, 1)
     }
 
     func testExample() {
