@@ -13,8 +13,13 @@ internal class RollbarDeploysObserver
     , RollbarDeploymentRegistrationObserver
     , RollbarDeploymentDetailsObserver
     , RollbarDeploymentDetailsPageObserver {
+
+    var registrationResult: RollbarDeploymentRegistrationResult?
+    var detailsResult: RollbarDeploymentDetailsResult?
+    var pageResult: RollbarDeploymentDetailsPageResult?
     
     func onRegisterDeploymentCompleted(_ result: RollbarDeploymentRegistrationResult) {
+        registrationResult = result
         
         print("result: \(result)");
         print("result.description: \(result.description ?? "")");
@@ -24,6 +29,7 @@ internal class RollbarDeploysObserver
     }
     
     func onGetDeploymentDetailsCompleted(_ result: RollbarDeploymentDetailsResult) {
+        detailsResult = result
         
         print("result: \(result)");
         print("result.description: \(result.description ?? "")");
@@ -36,6 +42,7 @@ internal class RollbarDeploysObserver
     }
     
     func onGetDeploymentDetailsPageCompleted(_ result: RollbarDeploymentDetailsPageResult) {
+        pageResult = result
         
         print("result: \(result)");
         print("result.description: \(result.description ?? "")");

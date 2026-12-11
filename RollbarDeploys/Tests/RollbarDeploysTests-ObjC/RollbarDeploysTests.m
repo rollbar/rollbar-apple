@@ -7,11 +7,15 @@
     <RollbarDeploymentRegistrationObserver,
     RollbarDeploymentDetailsObserver,
     RollbarDeploymentDetailsPageObserver>
+@property (nonatomic, strong) RollbarDeploymentRegistrationResult *registrationResult;
+@property (nonatomic, strong) RollbarDeploymentDetailsResult *detailsResult;
+@property (nonatomic, strong) RollbarDeploymentDetailsPageResult *pageResult;
 @end
 
 @implementation RollbarDeploysObserver
 
 - (void)onRegisterDeploymentCompleted:(nonnull RollbarDeploymentRegistrationResult *)result {
+    self.registrationResult = result;
     NSLog(@"result: %@", result);
     NSLog(@"result.description: %@", result.description);
     NSLog(@"result.outcome: %li", result.outcome);
@@ -19,6 +23,7 @@
 }
 
 - (void)onGetDeploymentDetailsCompleted:(nonnull RollbarDeploymentDetailsResult *)result {
+    self.detailsResult = result;
     NSLog(@"result: %@", result);
     NSLog(@"result.description: %@", result.description);
     NSLog(@"result.outcome: %li", result.outcome);
@@ -30,12 +35,13 @@
 }
 
 - (void)onGetDeploymentDetailsPageCompleted:(nonnull RollbarDeploymentDetailsPageResult *)result {
+    self.pageResult = result;
     NSLog(@"result: %@", result);
     NSLog(@"result.description: %@", result.description);
     NSLog(@"result.outcome: %li", result.outcome);
     NSLog(@"result.pageNumber: %li", result.pageNumber);
     NSLog(@"result.deployments.count: %li", result.deployments.count);
-    NSLog(@"result.deployments[0].description: %@", result.deployments[0].description);
+    NSLog(@"result.deployments.firstObject.description: %@", result.deployments.firstObject.description);
 }
 
 @end
@@ -45,6 +51,15 @@
 @end
 
 @implementation RollbarDeploysTests
+
+// These tests run against RollbarMockAPI (installed by RollbarTestHelper), not
+// the live API: they check the requests the manager sends and how it reads
+// the documented responses.
+- (void)setUp {
+    [super setUp];
+    [RollbarMockAPI install];
+    [RollbarMockAPI clearRequests];
+}
 
 - (void)testDeploymentDto {
     NSString * const environment = [RollbarTestHelper getRollbarEnvironment];
@@ -97,6 +112,21 @@
                                   deploymentDetailsPageObserver:observer
          ];
     [deploysManager registerDeployment:deployment];
+
+    XCTAssertEqual(RollbarMockAPI.requests.count, 1);
+    NSURLRequest *request = RollbarMockAPI.requests.firstObject;
+    XCTAssertEqualObjects(request.HTTPMethod, @"POST");
+    XCTAssertEqualObjects(request.URL.path, @"/api/1/deploy");
+    XCTAssertEqualObjects([request valueForHTTPHeaderField:@"X-Rollbar-Access-Token"],
+                          [RollbarTestHelper getRollbarDeploysWriteAccessToken]);
+    NSDictionary *body = [NSJSONSerialization JSONObjectWithData:request.HTTPBody options:0 error:nil];
+    XCTAssertEqualObjects(body[@"environment"], environment);
+    XCTAssertEqualObjects(body[@"revision"], revision);
+    XCTAssertEqualObjects(body[@"comment"], comment);
+
+    XCTAssertEqual(observer.registrationResult.outcome, RollbarDeployApiCall_Success);
+    XCTAssertEqualObjects(observer.registrationResult.deploymentId,
+                          ([NSString stringWithFormat:@"%ld", (long)RollbarMockAPI.registeredDeployId]));
 }
 
 - (void)testGetDeploymentDetailsById {
@@ -110,6 +140,17 @@
                               deploymentDetailsPageObserver:observer
      ];
     [deploysManager getDeploymentWithDeployId:testDeploymentId];
+
+    XCTAssertEqual(RollbarMockAPI.requests.count, 1);
+    NSURLRequest *request = RollbarMockAPI.requests.firstObject;
+    XCTAssertEqualObjects(request.HTTPMethod, @"GET");
+    XCTAssertEqualObjects(request.URL.path, ([NSString stringWithFormat:@"/api/1/deploy/%@", testDeploymentId]));
+    XCTAssertTrue([request.URL.query containsString:
+                   [@"access_token=" stringByAppendingString:[RollbarTestHelper getRollbarDeploysReadAccessToken]]]);
+
+    XCTAssertEqual(observer.detailsResult.outcome, RollbarDeployApiCall_Success);
+    XCTAssertEqualObjects(observer.detailsResult.deployment.deployId, testDeploymentId);
+    XCTAssertEqualObjects(observer.detailsResult.deployment.revision, @"a_revision");
 }
 
 - (void)testGetDeploymentsPage {
@@ -121,7 +162,19 @@
                                   deploymentDetailsObserver:observer
                               deploymentDetailsPageObserver:observer
      ];
-    [deploysManager getDeploymentsPageNumber:1];
+    [deploysManager getDeploymentsPageNumber:2];
+
+    XCTAssertEqual(RollbarMockAPI.requests.count, 1);
+    NSURLRequest *request = RollbarMockAPI.requests.firstObject;
+    XCTAssertEqualObjects(request.HTTPMethod, @"GET");
+    XCTAssertEqualObjects(request.URL.path, @"/api/1/deploys");
+    XCTAssertTrue([request.URL.query containsString:@"page=2"]);
+    XCTAssertTrue([request.URL.query containsString:
+                   [@"access_token=" stringByAppendingString:[RollbarTestHelper getRollbarDeploysReadAccessToken]]]);
+
+    XCTAssertEqual(observer.pageResult.outcome, RollbarDeployApiCall_Success);
+    XCTAssertEqual(observer.pageResult.pageNumber, 2);
+    XCTAssertEqual(observer.pageResult.deployments.count, 1);
 }
 
 @end
