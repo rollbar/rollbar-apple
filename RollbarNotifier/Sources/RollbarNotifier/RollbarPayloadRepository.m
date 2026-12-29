@@ -87,7 +87,6 @@ static int selectMultipleRowsCallback(void *info, int columns, char **data, char
     @private
     NSString *_storePath;
     sqlite3 *_db;
-    char *_sqliteErrorMessage;
 
 }
 
@@ -136,7 +135,7 @@ static int selectMultipleRowsCallback(void *info, int columns, char **data, char
     
     if (self = [super init]) {
         
-        [self initDB:YES];
+        [self ensureDatabase];
         return self;
     }
     
@@ -148,7 +147,7 @@ static int selectMultipleRowsCallback(void *info, int columns, char **data, char
     if (self = [super init]) {
         
         self->_storePath = storePath;
-        [self initDB:NO];
+        [self ensureDatabase];
         return self;
     }
     
@@ -296,23 +295,27 @@ static int selectMultipleRowsCallback(void *info, int columns, char **data, char
                                                    withConfig:(nonnull NSString *)config
                                              andDestinationID:(nonnull NSString *)destinationID {
     
+    if (!destinationID.length) return nil;
+
     NSNumber *timeStamp = [NSNumber numberWithInteger:[[NSDate date] timeIntervalSince1970]];
     
     NSString *escapedPayload = [payload stringByReplacingOccurrencesOfString:@"'" withString:@"''"];
     NSString *escapedConfig = [config stringByReplacingOccurrencesOfString:@"'" withString:@"''"];
 
     NSString *sql = [NSString stringWithFormat:
-      @"INSERT INTO payloads (config_json, payload_json, destination_key, created_at) VALUES ('%@', '%@', '%@', '%ld')",
+      @"INSERT INTO payloads (config_json, payload_json, destination_key, created_at) "
+       "SELECT '%@', '%@', id, '%ld' FROM destinations WHERE id = '%@'",
       escapedConfig,
       escapedPayload,
-      destinationID,
-      (long)[timeStamp integerValue]
+      (long)[timeStamp integerValue],
+      destinationID
     ];
     
-    if (NO == [self executeSql:sql]) {
+    // A rebuild between destination lookup and insertion invalidates the old ID.
+    if (![self executeSql:sql] || sqlite3_changes(_db) == 0) {
         return nil;
     }
-    
+
     sqlite3_int64 payloadID = sqlite3_last_insert_rowid(self->_db);
     
     return @ {
@@ -404,7 +407,8 @@ static int selectMultipleRowsCallback(void *info, int columns, char **data, char
 
 - (NSInteger)getPayloadCount {
     const char *sql = "SELECT COUNT(*) FROM payloads";
-    sqlite3_stmt *statement;
+    if (![self ensureDatabase]) return 0;
+    sqlite3_stmt *statement = NULL;
     NSInteger count = 0;
 
     if (sqlite3_prepare_v2(self->_db, sql, -1, &statement, NULL) == SQLITE_OK) {
@@ -486,64 +490,55 @@ static int selectMultipleRowsCallback(void *info, int columns, char **data, char
 
 #pragma mark - internal methods
 
-- (void)initDB:(BOOL)inMemory {
-    
-    if ([self openDB:inMemory]) {
-
-        [self ensureDestinationsTable];
-        [self ensurePayloadsTable];
-    }
-    else {
-        
-        RBErr(@"Can not open database: %@!!!", inMemory ? @"in memory" : self->_storePath);
-    }
+- (void)dealloc {
+    sqlite3_close(_db);
 }
 
-- (BOOL)openDB:(BOOL)inMemory {
-    
-    int sqliteDbFlags = inMemory
-    ? (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_MEMORY)
-    : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
-    
-    int result = sqlite3_open_v2([self->_storePath UTF8String], &self->_db, sqliteDbFlags, NULL);
+- (BOOL)ensureDatabase {
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (_db && (!_storePath || [files fileExistsAtPath:_storePath])) {
+        return YES;
+    }
+
+    // The cache may have been removed while the notifier was running.
+    sqlite3_close(_db);
+    _db = NULL;
+    if (_storePath && ![files fileExistsAtPath:_storePath]) {
+        NSString *parent = _storePath.stringByDeletingLastPathComponent;
+        if (parent.length && ![files createDirectoryAtPath:parent withIntermediateDirectories:YES
+                                               attributes:nil error:NULL]) {
+            return NO;
+        }
+    }
+
+    // Bootstrap on a local handle. Calling executeSql: here would re-enter
+    // ensureDatabase before the store is ready.
+    sqlite3 *db = NULL;
+    int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+    int result = sqlite3_open_v2(_storePath ? _storePath.UTF8String : ":memory:", &db, flags, NULL);
+    if (result == SQLITE_OK) {
+        const char *schema =
+            "CREATE TABLE IF NOT EXISTS destinations ("
+            "id INTEGER NOT NULL PRIMARY KEY, endpoint TEXT NOT NULL, access_token TEXT NOT NULL, "
+            "CONSTRAINT unique_destination UNIQUE(endpoint, access_token));"
+            "CREATE TABLE IF NOT EXISTS payloads ("
+            "id INTEGER NOT NULL PRIMARY KEY, config_json TEXT NOT NULL, payload_json TEXT NOT NULL, "
+            "created_at INTEGER NOT NULL, destination_key INTEGER NOT NULL, "
+            "FOREIGN KEY(destination_key) REFERENCES destinations(id) ON UPDATE CASCADE ON DELETE CASCADE);";
+        result = sqlite3_exec(db, schema, NULL, NULL, NULL);
+    }
     if (result != SQLITE_OK) {
-        
-        RBErr(@"sqlite3_open: %s", sqlite3_errmsg(self->_db));
+        RBErr(@"Could not initialize payload store (SQLite %d)", result);
+        sqlite3_close(db);
         return NO;
     }
-
-    [self checkDbFile];
-
+    _db = db;
     return YES;
-}
-
-- (BOOL)ensureDestinationsTable {
-    
-    NSString *sql = [NSString stringWithFormat:
-                         @"CREATE TABLE IF NOT EXISTS destinations (id INTEGER NOT NULL PRIMARY KEY, endpoint TEXT NOT NULL, access_token TEXT NOT NULL, CONSTRAINT unique_destination UNIQUE(endpoint, access_token))"
-    ];
-    return [self executeSql:sql];
-}
-
-- (BOOL)ensurePayloadsTable {
-    
-    
-    
-    NSString *sql = [NSString stringWithFormat:
-                         @"CREATE TABLE IF NOT EXISTS payloads (id INTEGER NOT NULL PRIMARY KEY, config_json TEXT NOT NULL, payload_json TEXT NOT NULL, created_at INTEGER NOT NULL, destination_key INTEGER NOT NULL, FOREIGN KEY(destination_key) REFERENCES destinations(id) ON UPDATE CASCADE ON DELETE CASCADE)"
-    ];
-    return [self executeSql:sql];
-}
-
-- (void)releaseDB {
-    
-    sqlite3_close(self->_db);
-    self->_db = nil;
 }
 
 - (BOOL)checkIfTableExists:(nonnull NSString *)tableName {
     
-    [self checkDbFile];
+    if (![self ensureDatabase]) return NO;
     
     NSString *sql = [NSString stringWithFormat:
                      @"SELECT name FROM sqlite_master WHERE type='table' AND name='%@'", tableName];
@@ -561,7 +556,7 @@ static int selectMultipleRowsCallback(void *info, int columns, char **data, char
 
 - (BOOL)executeSql:(nonnull NSString *)sql {
     
-    [self checkDbFile];
+    if (![self ensureDatabase]) return NO;
     
     char *sqliteErrorMessage;
     int sqlResult = sqlite3_exec(self->_db, [sql UTF8String], NULL, NULL, &sqliteErrorMessage);
@@ -577,7 +572,7 @@ static int selectMultipleRowsCallback(void *info, int columns, char **data, char
 - (nullable NSDictionary<NSString *, NSString *> *)selectSingleRowWithSql:(NSString *)sql
                                                               andCallback:(int(*)(void*,int,char**,char**))callback {
     
-    [self checkDbFile];
+    if (![self ensureDatabase]) return nil;
 
     NSDictionary<NSString *, NSString *> *result = nil;
     char *sqliteErrorMessage;
@@ -594,7 +589,7 @@ static int selectMultipleRowsCallback(void *info, int columns, char **data, char
 - (nonnull NSArray<NSDictionary<NSString *, NSString *> *> *)selectMultipleRowsWithSql:(NSString *)sql
                                                                            andCallback:(int(*)(void*,int,char**,char**))callback {
     
-    [self checkDbFile];
+    if (![self ensureDatabase]) return @[];
     
     NSMutableArray<NSDictionary<NSString *, NSString *> *> *result = nil;
     
@@ -612,23 +607,6 @@ static int selectMultipleRowsCallback(void *info, int columns, char **data, char
     else {
         return [NSArray<NSDictionary<NSString *, NSString *> *> array];
     }
-}
-
-- (void)checkDbFile {
-
-    if (self->_storePath && ![[NSFileManager defaultManager] fileExistsAtPath:self->_storePath]) {
-        RBErr(@"Persistent payloads store was not created: %@!!!", self->_storePath);
-        [self openDB:NO];
-        [self ensureDestinationsTable];
-        [self ensurePayloadsTable];
-        return;
-    }
-    NSAssert(self->_storePath ?
-             [[NSFileManager defaultManager] fileExistsAtPath:self->_storePath]
-             : YES,
-             @"Persistent payloads store was not created: %@!!!", self->_storePath
-             );
-
 }
 
 @end
