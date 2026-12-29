@@ -92,8 +92,6 @@ static NSTimeInterval const DEFAULT_PAYLOAD_LIFETIME_SECONDS = 24 * 60 * 60;
     [cachesDirectory stringByAppendingPathComponent:[RollbarNotifierFiles payloadsStore]];
     self->_payloadsRepo =
     [RollbarPayloadRepository persistentRepositoryWithPath:self->_payloadsRepoFilePath];
-    NSAssert([[NSFileManager defaultManager] fileExistsAtPath:self->_payloadsRepoFilePath],
-             @"Persistent payloads store was not created: %@!!!", self->_payloadsRepoFilePath);
 }
 
 - (void)run {
@@ -360,6 +358,11 @@ static NSTimeInterval const DEFAULT_PAYLOAD_LIFETIME_SECONDS = 24 * 60 * 60;
     NSString *destinationID = [self->_payloadsRepo getIDofDestinationWithEndpoint:config.destination.endpoint
                                                                     andAccesToken:config.destination.accessToken];
     
+    if (!destinationID.length) {
+        RBErr(@"Could not persist the payload destination");
+        return;
+    }
+
     NSString *configJson = [config serializeToJSONString];
     NSAssert(configJson && configJson.length > 0, @"invalid configJson!");
     if (!configJson || (0 == configJson.length)) {
@@ -373,13 +376,8 @@ static NSTimeInterval const DEFAULT_PAYLOAD_LIFETIME_SECONDS = 24 * 60 * 60;
                                                         withConfig:configJson
                                                   andDestinationID:destinationID];
     if (!payloadDataRow || !payloadDataRow[@"id"]) {
-        RBErr(@"*** Couldn't add a payload to the repo: %@", payloadJson);
-        RBErr(@"*** with config: %@", configJson);
-        RBErr(@"*** with destinationID: %@", destinationID);
-        RBErr(@"*** Resulting payloadDataRow: %@", payloadDataRow);
+        RBErr(@"Could not persist payload");
     }
-
-    NSAssert(payloadDataRow && payloadDataRow[@"id"], @"Couldn't add a payload to the repo: %@", payloadJson);
 }
 
 #pragma mark - processing persisted payload items
